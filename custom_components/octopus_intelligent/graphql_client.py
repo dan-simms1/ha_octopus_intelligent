@@ -8,6 +8,12 @@ from graphql import GraphQLInputObjectType, GraphQLNonNull, GraphQLObjectType, g
 
 _LOGGER = logging.getLogger(__name__)
 
+
+def _is_schema_error(err: Exception) -> bool:
+  """An error building the downloaded schema, not a request failure."""
+  text = str(err)
+  return isinstance(err, TypeError) or "DirectiveLocation" in text or "schema" in text.lower()
+
 GET_DEVICES_QUERY = gql(
     """
     query getDevices($accountNumber: String!) {
@@ -105,6 +111,12 @@ class OctopusEnergyGraphQLClient:
     self._api_key = api_key
     self._base_url = "https://api.octopus.energy/v1/graphql/"
     self._session: Optional[Client] = None
+    # v2.2.5: the schema is downloaded only to pick the boost-charge mutation.
+    # On 1 Dec 2026 Octopus's schema stopped building in graphql-core
+    # ("deprecated locations must be specified as a collection of
+    # DirectiveLocation enum values") and every request failed. If it can't
+    # be built, carry on without it (boost falls back to the default names).
+    self._fetch_schema = True
 
   async def async_get_accounts(self) -> list[str]:
     return await self.__async_execute_with_session(self.__async_get_accounts)
@@ -168,7 +180,7 @@ class OctopusEnergyGraphQLClient:
 
   async def __async_get_token(self) -> str:
     transport = AIOHTTPTransport(url=self._base_url)
-    async with Client(transport=transport, fetch_schema_from_transport=True) as session:
+    async with Client(transport=transport, fetch_schema_from_transport=False) as session:
       query = gql(
         '''
           mutation krakenTokenAuthentication($apiKey: String!) {
@@ -192,14 +204,17 @@ class OctopusEnergyGraphQLClient:
     token = await self.__async_get_token()
     headers = {"Authorization": token}
     transport = AIOHTTPTransport(url=self._base_url, headers=headers)
-    self._session = Client(transport=transport, fetch_schema_from_transport=True)
+    self._session = Client(transport=transport, fetch_schema_from_transport=self._fetch_schema)
     return self._session
 
   async def __async_execute_with_session(self, func: Callable[[Client], object]):
     try:
       async with await self.__async_get_session() as session:
         return await func(session)
-    except Exception:
+    except Exception as err:
+      if self._fetch_schema and _is_schema_error(err):
+        self._fetch_schema = False
+        _LOGGER.warning("Octopus's GraphQL schema could not be built (%s); continuing without it", err)
       async with await self.__async_get_session(reset=True) as session:
         return await func(session)
 

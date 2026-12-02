@@ -1,5 +1,8 @@
 # Release Notes
 
+## 2.2.5
+- Keeps working when Octopus's GraphQL schema can't be built. On 1 Dec 2026 every request started failing with "deprecated locations must be specified as a collection of DirectiveLocation enum values" and all entities went unavailable. The schema is only used to pick the boost-charge mutation, so the integration now carries on without it when it can't be built (boost falls back to the default mutation names). The token request no longer downloads the schema at all.
+
 ## 2.2.4
 - One device's failed fetch no longer makes the whole integration unavailable. Octopus intermittently answers `KT-CT-4340` ("Unable to fetch planned dispatches") for one device, seen with two cars on one account. The other devices keep updating, and the failed one keeps its last data for up to 30 minutes, with any planned dispatches that have ended dropped. The warning names the device. The update fails only when no device has current or recent data.
 
