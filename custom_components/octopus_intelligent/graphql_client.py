@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 from typing import Callable, Optional
 
 from gql import Client, gql
@@ -7,6 +8,18 @@ from gql.transport.aiohttp import AIOHTTPTransport
 from graphql import GraphQLInputObjectType, GraphQLNonNull, GraphQLObjectType, get_named_type
 
 _LOGGER = logging.getLogger(__name__)
+
+
+_MIGRATED = re.compile(r"""['"]newUrl['"]\s*:\s*['"](https://(?:[A-Za-z0-9-]+\.)*(?:octopus\.energy|oegb-kraken\.energy|kraken\.tech)/[^'"\s]*)['"]""")
+
+
+def _migrated_url(err: Exception) -> Optional[str]:
+  """The new address from an Octopus DOMAIN_MIGRATED answer, if this is one.
+  Only Octopus/Kraken hosts are accepted."""
+  if "DOMAIN_MIGRATED" not in str(err):
+    return None
+  m = _MIGRATED.search(str(err))
+  return m.group(1) if m else None
 
 
 def _is_schema_error(err: Exception) -> bool:
@@ -109,7 +122,10 @@ class OctopusEnergyGraphQLClient:
       raise Exception('API KEY is not set')
 
     self._api_key = api_key
-    self._base_url = "https://api.octopus.energy/v1/graphql/"
+    # v2.2.6: Octopus moved the API (2 Dec 2026: "This API address has
+    # changed", errorType DOMAIN_MIGRATED). A further move is followed
+    # automatically (see _migrated_url).
+    self._base_url = "https://api.oegb-kraken.energy/v1/graphql/"
     self._session: Optional[Client] = None
     # v2.2.5: the schema is downloaded only to pick the boost-charge mutation.
     # On 1 Dec 2026 Octopus's schema stopped building in graphql-core
@@ -212,6 +228,10 @@ class OctopusEnergyGraphQLClient:
       async with await self.__async_get_session() as session:
         return await func(session)
     except Exception as err:
+      new_url = _migrated_url(err)
+      if new_url and new_url != self._base_url:
+        _LOGGER.warning("Octopus moved its API to %s; using it from now on", new_url)
+        self._base_url = new_url
       if self._fetch_schema and _is_schema_error(err):
         self._fetch_schema = False
         _LOGGER.warning("Octopus's GraphQL schema could not be built (%s); continuing without it", err)

@@ -64,3 +64,22 @@ def test_a_request_error_does_not_turn_the_schema_off():
     assert mod._is_schema_error(TypeError("x"))
     assert mod._is_schema_error(Exception("... DirectiveLocation ..."))
     assert not mod._is_schema_error(Exception("KT-CT-4340 Unable to fetch planned dispatches"))
+
+
+def test_follows_a_domain_migration():
+    """v2.2.6 (2 Dec 2026): 'This API address has changed', DOMAIN_MIGRATED."""
+    mod = _load()
+    err = Exception("{'message': 'This API address has changed. Please use https://api.oegb-kraken.energy/v1/graphql/.', "
+                    "'extensions': {'errorType': 'DOMAIN_MIGRATED', 'newUrl': 'https://api.oegb-kraken.energy/v1/graphql/'}}")
+    assert mod._migrated_url(err) == "https://api.oegb-kraken.energy/v1/graphql/"
+    assert mod._migrated_url(Exception("KT-CT-4340 Unable to fetch planned dispatches")) is None
+    evil = Exception("{'extensions': {'errorType': 'DOMAIN_MIGRATED', 'newUrl': 'https://evil.example.com/graphql/'}}")
+    assert mod._migrated_url(evil) is None
+    for host in ("evilkraken.energy", "octopus.energy.evil.com", "api.octopus.energy@evil.com"):
+        e = Exception("{'errorType': 'DOMAIN_MIGRATED', 'newUrl': 'https://%s/graphql/'}" % host)
+        assert mod._migrated_url(e) is None, host
+
+
+def test_the_default_address_is_the_new_one():
+    mod = _load()
+    assert "oegb-kraken.energy" in mod.OctopusEnergyGraphQLClient("key")._base_url

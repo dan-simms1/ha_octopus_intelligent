@@ -1,5 +1,8 @@
 # Release Notes
 
+## 2.2.6
+- Uses Octopus's new API address, `https://api.oegb-kraken.energy/v1/graphql/`. Since 2 Dec 2026 the old address (`api.octopus.energy`) intermittently answers "This API address has changed" (`DOMAIN_MIGRATED`), and the device's data could not be fetched. If Octopus moves it again, the integration follows the new address it names (Octopus/Kraken hosts only).
+
 ## 2.2.5
 - Keeps working when Octopus's GraphQL schema can't be built. On 1 Dec 2026 every request started failing with "deprecated locations must be specified as a collection of DirectiveLocation enum values" and all entities went unavailable. The schema is only used to pick the boost-charge mutation, so the integration now carries on without it when it can't be built (boost falls back to the default mutation names). The token request no longer downloads the schema at all.
 
