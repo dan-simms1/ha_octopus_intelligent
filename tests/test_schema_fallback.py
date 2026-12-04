@@ -31,6 +31,14 @@ def _load():
     gql = types.ModuleType("gql")
     gql.Client = _FakeClient
     gql.gql = lambda q: q
+    exc = types.ModuleType("gql.transport.exceptions")
+
+    class TransportQueryError(Exception):
+        def __init__(self, msg, errors=None, data=None):
+            super().__init__(msg)
+            self.errors, self.data = errors, data
+    exc.TransportQueryError = TransportQueryError
+    sys.modules["gql.transport.exceptions"] = exc
     aio = types.ModuleType("gql.transport.aiohttp")
     aio.AIOHTTPTransport = lambda url=None, headers=None: object()
     graphql = types.ModuleType("graphql")
@@ -83,3 +91,16 @@ def test_follows_a_domain_migration():
 def test_the_default_address_is_the_new_one():
     mod = _load()
     assert "oegb-kraken.energy" in mod.OctopusEnergyGraphQLClient("key")._base_url
+
+
+
+def test_one_devices_status_failing_does_not_fail_the_list():
+    """v2.2.7 (3 Dec 2026): KT-CT-4360 at devices[1].status."""
+    mod = _load()
+    E = sys.modules["gql.transport.exceptions"].TransportQueryError
+    data = {"devices": [{"id": "a", "status": {"current": "LIVE"}}, {"id": "b", "status": None}]}
+    err = E("x", errors=[{"message": "Device status could not be fetched.", "path": ["devices", 1, "status"]}], data=data)
+    assert [d["id"] for d in mod._devices_without_status(err)] == ["a", "b"]
+    other = E("x", errors=[{"message": "nope", "path": ["devices"]}], data=data)
+    assert mod._devices_without_status(other) is None
+    assert mod._devices_without_status(E("x", errors=[{"path": ["devices", 0, "status"]}], data=None)) is None

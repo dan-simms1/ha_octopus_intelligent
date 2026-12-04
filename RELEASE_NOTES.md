@@ -1,5 +1,8 @@
 # Release Notes
 
+## 2.2.7
+- One device's status failing no longer fails the whole update. Octopus intermittently answers `KT-CT-4360` ("Device status could not be fetched") for one device in the account's device list; the whole request used to fail and every entity went unavailable until the next poll (four times on 3 Dec 2026). When the only errors are device status fields, the rest of the list is used and that device's status is filled from its preferences and dispatches as usual.
+
 ## 2.2.6
 - Uses Octopus's new API address, `https://api.oegb-kraken.energy/v1/graphql/`. Since 2 Dec 2026 the old address (`api.octopus.energy`) intermittently answers "This API address has changed" (`DOMAIN_MIGRATED`), and the device's data could not be fetched. If Octopus moves it again, the integration follows the new address it names (Octopus/Kraken hosts only).
 

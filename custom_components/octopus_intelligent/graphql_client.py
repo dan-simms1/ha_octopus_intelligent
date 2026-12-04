@@ -5,6 +5,7 @@ from typing import Callable, Optional
 
 from gql import Client, gql
 from gql.transport.aiohttp import AIOHTTPTransport
+from gql.transport.exceptions import TransportQueryError
 from graphql import GraphQLInputObjectType, GraphQLNonNull, GraphQLObjectType, get_named_type
 
 _LOGGER = logging.getLogger(__name__)
@@ -20,6 +21,20 @@ def _migrated_url(err: Exception) -> Optional[str]:
     return None
   m = _MIGRATED.search(str(err))
   return m.group(1) if m else None
+
+
+def _devices_without_status(err: Exception) -> Optional[list]:
+  """The device list from a partial answer whose only errors are device
+  status fields (they come back null); None if anything else failed."""
+  data = getattr(err, "data", None)
+  errors = getattr(err, "errors", None) or []
+  if not isinstance(data, dict) or not isinstance(data.get("devices"), list) or not errors:
+    return None
+  for e in errors:
+    path = (e or {}).get("path") if isinstance(e, dict) else None
+    if not (isinstance(path, list) and len(path) >= 3 and path[0] == "devices" and path[2] == "status"):
+      return None
+  return [d for d in data["devices"] if isinstance(d, dict)]
 
 
 def _is_schema_error(err: Exception) -> bool:
@@ -568,11 +583,22 @@ class OctopusEnergyGraphQLClient:
 
   async def __async_get_devices(self, session, account_id: str):
     params = {"accountNumber": account_id}
-    result = await session.execute(
-      GET_DEVICES_QUERY,
-      variable_values=params,
-      operation_name="getDevices",
-    )
+    try:
+      result = await session.execute(
+        GET_DEVICES_QUERY,
+        variable_values=params,
+        operation_name="getDevices",
+      )
+    except TransportQueryError as err:
+      # v2.2.7: Octopus sometimes can't return one device's status
+      # (KT-CT-4360 at devices[n].status) and the whole update failed, so
+      # every entity went unavailable for a poll. Use the rest of the answer.
+      devices = _devices_without_status(err)
+      if devices is None:
+        raise
+      _LOGGER.warning("Octopus could not return a device's status; using the rest of the device list: %s",
+                      getattr(err, "errors", None))
+      return devices
     return result.get('devices', []) if isinstance(result, dict) else []
 
   async def __async_get_device_preferences(self, session, account_id: str, device_id: str):
@@ -623,7 +649,7 @@ class OctopusEnergyGraphQLClient:
     try:
       devices = await self.__async_get_devices(session, account_id)
       for device in devices:
-        if device and device.get('status', {}).get('current') == 'LIVE':
+        if device and (device.get('status') or {}).get('current') == 'LIVE':
           return device.get('id')
     except Exception as ex:  # pylint: disable=broad-exception-caught
       _LOGGER.debug("Could not determine live device id: %s", ex)
